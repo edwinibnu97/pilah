@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<!--
+  PILAH — Waste Sorting Assistant for Indonesian Households
+  ==========================================================
+  Arbiter Hacks V1 — Theme Track: Rethinking Waste
+  Solo build by Edwin Ibnu Khoirul Maulana (Blora, Indonesia).
+
+  Architecture (deliberately simple, zero-cost, works on any phone):
+  - Single self-contained HTML file. No build step, no backend, no
+    database, no API keys, no sign-up. All data lives in the browser
+    (localStorage), so the app works offline after first load and
+    costs nothing to host (GitHub Pages).
+  - Data layer: ITEMS[] — a curated knowledge base of 64 common
+    Indonesian household waste items, each mapped to one of four
+    bins (Organik / Daur Ulang / B3 / Residu) with a handling tip.
+  - Features: (1) Sort Guide — search any item, get its bin + tip.
+    (2) Sorting Game — 10-round trainer that teaches sorting by
+    doing. (3) Waste Log — weigh what you sort, see kg + estimated
+    CO2 avoided vs. a weekly goal. (4) Bank Sampah — verified
+    drop-off services + add your own local waste bank.
+  - i18n: full Indonesian / English strings (I18N dict).
+  - CO2 factors are rough literature-based estimates, labelled as
+    estimates in the UI and README — never presented as measurements.
+-->
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#14532d">
+<meta name="description" content="PILAH — Asisten pilah sampah rumah tangga Indonesia. Cek tempat sampah yang benar, belajar lewat game, catat sampahmu, temukan bank sampah.">
+<title>PILAH — Asisten Pilah Sampah</title>
+<style>
+  :root{
+    --green:#14532d; --green2:#15803d; --green3:#dcfce7;
+    --ink:#1c1917; --muted:#78716c; --bg:#f7f5ef; --card:#ffffff;
+    --line:#e7e5e4; --radius:16px;
+    --organik:#16a34a; --daur:#2563eb; --b3:#dc2626; --residu:#6b7280;
+    --amber:#d97706;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    background:var(--bg);color:var(--ink);line-height:1.55;
+    max-width:640px;margin:0 auto;min-height:100vh;
+    padding-bottom:96px;}
+  button{font-family:inherit;cursor:pointer}
+  input,select{font-family:inherit}
+
+  /* ---------- header ---------- */
+  header{background:linear-gradient(135deg,#14532d,#166534 60%,#15803d);
+    color:#fff;padding:18px 20px 22px;border-radius:0 0 24px 24px;}
+  .topbar{display:flex;justify-content:space-between;align-items:center}
+  .logo{display:flex;align-items:center;gap:10px}
+  .logo svg{flex:none}
+  .logo b{font-size:26px;letter-spacing:2px}
+  .logo small{display:block;font-size:11px;opacity:.85;letter-spacing:.4px;font-weight:400}
+  .lang-toggle{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.4);
+    color:#fff;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600}
+  .lang-toggle:hover{background:rgba(255,255,255,.28)}
+  .tagline{margin-top:12px;font-size:15px;opacity:.95;max-width:480px}
+
+  /* ---------- pages / tabs ---------- */
+  .page{display:none;padding:18px 16px 8px;animation:fade .25s ease}
+  .page.active{display:block}
+  @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  h2{font-size:21px;margin:4px 0 4px}
+  .sub{color:var(--muted);font-size:14px;margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:16px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  .card h3{font-size:16px;margin-bottom:6px}
+  .card p{font-size:14px;color:#44403c}
+  .muted{color:var(--muted);font-size:12.5px}
+  .btn{display:inline-block;border:none;border-radius:999px;padding:12px 20px;
+    font-size:15px;font-weight:700;background:var(--green2);color:#fff;
+    transition:transform .1s ease, filter .15s ease;text-align:center}
+  .btn:hover{filter:brightness(1.08)} .btn:active{transform:scale(.97)}
+  .btn.ghost{background:#fff;color:var(--green);border:1.5px solid var(--green)}
+  .btn.block{width:100%}
+  .btn.small{padding:8px 14px;font-size:13.5px}
+
+  /* ---------- bottom nav ---------- */
+  nav{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:100%;max-width:640px;
+    background:#fff;border-top:1px solid var(--line);display:flex;z-index:50;
+    padding:6px 4px calc(6px + env(safe-area-inset-bottom));}
+  nav button{flex:1;background:none;border:none;padding:6px 2px;font-size:11px;font-weight:600;
+    color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:3px}
+  nav button svg{width:22px;height:22px}
+  nav button.active{color:var(--green2)}
+  nav button.active svg{stroke:var(--green2)}
+
+  /* ---------- home ---------- */
+  .stat-hero{background:var(--green);color:#fff;border-radius:var(--radius);padding:18px;margin-bottom:14px}
+  .stat-hero .big{font-size:34px;font-weight:800;line-height:1.1}
+  .stat-hero .big span{font-size:16px;font-weight:600}
+  .stat-hero p{opacity:.92;font-size:14px;margin-top:6px}
+  .stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
+  .stat .n{font-size:24px;font-weight:800;color:var(--green)}
+  .stat .l{font-size:12.5px;color:var(--muted)}
+  .bin-legend{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .bin-chip{display:flex;gap:10px;align-items:flex-start;background:var(--card);
+    border:1px solid var(--line);border-radius:12px;padding:12px}
+  .dot{width:14px;height:14px;border-radius:50%;flex:none;margin-top:3px}
+  .bin-chip b{font-size:14px;display:block}
+  .bin-chip span{font-size:12px;color:var(--muted);line-height:1.4}
+  .steps{counter-reset:s;list-style:none}
+  .steps li{counter-increment:s;display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14.5px}
+  .steps li:last-child{border-bottom:none}
+  .steps li::before{content:counter(s);flex:none;width:26px;height:26px;border-radius:50%;
+    background:var(--green3);color:var(--green);font-weight:800;font-size:14px;
+    display:flex;align-items:center;justify-content:center}
+
+  /* ---------- guide ---------- */
+  .search{width:100%;padding:13px 16px;border:1.5px solid var(--line);border-radius:999px;
+    font-size:16px;outline:none;background:#fff}
+  .search:focus{border-color:var(--green2);box-shadow:0 0 0 3px var(--green3)}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+  .chip{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:7px 13px;
+    font-size:13.5px;font-weight:600;color:#44403c}
+  .chip.active{background:var(--green);border-color:var(--green);color:#fff}
+  .item-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .item{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;
+    text-align:left;font-size:14px;font-weight:600;line-height:1.35}
+  .item:hover{border-color:var(--green2)}
+  .item .en{font-weight:400;font-size:12px;color:var(--muted);display:block;margin-top:2px}
+  .item .bdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+  .empty{color:var(--muted);text-align:center;padding:26px 10px;font-size:14px}
+
+  /* ---------- detail sheet ---------- */
+  .sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;z-index:80;
+    align-items:flex-end;justify-content:center}
+  .sheet.open{display:flex}
+  .sheet-card{background:#fff;width:100%;max-width:640px;border-radius:24px 24px 0 0;
+    padding:22px 20px calc(22px + env(safe-area-inset-bottom));max-height:82vh;overflow:auto;
+    animation:up .25s ease}
+  @keyframes up{from{transform:translateY(40px);opacity:.5}to{transform:none;opacity:1}}
+  .sheet-card h3{font-size:20px}
+  .bin-badge{display:inline-flex;align-items:center;gap:8px;border-radius:999px;
+    color:#fff;font-weight:700;font-size:14px;padding:7px 14px;margin:10px 0}
+  .bin-badge .dot{background:rgba(255,255,255,.85)}
+  .tip-box{background:#f5f5f4;border-radius:12px;padding:13px 14px;font-size:14.5px;margin:10px 0}
+  .tip-box b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:3px}
+
+  /* ---------- game ---------- */
+  .game-hero{text-align:center;padding:8px 0 4px}
+  .game-hero .trophy{font-size:44px}
+  .score-row{display:flex;gap:10px;margin:14px 0}
+  .score-box{flex:1;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+  .score-box .n{font-size:22px;font-weight:800}
+  .score-box .l{font-size:11.5px;color:var(--muted)}
+  .timer{height:10px;background:#e7e5e4;border-radius:999px;overflow:hidden;margin:8px 0 16px}
+  .timer > div{height:100%;background:var(--green2);transition:width .2s linear}
+  .timer.low > div{background:var(--b3)}
+  .game-item{background:#fff;border:2px solid var(--green);border-radius:var(--radius);
+    padding:26px 16px;text-align:center;margin-bottom:16px}
+  .game-item .qi{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
+  .game-item .qn{font-size:26px;font-weight:800;margin:6px 0 2px}
+  .game-item .qe{font-size:14px;color:var(--muted)}
+  .bin-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .bin-btn{border:none;border-radius:14px;padding:16px 10px;color:#fff;font-size:15px;font-weight:700}
+  .bin-btn small{display:block;font-weight:400;font-size:12px;opacity:.9;margin-top:2px}
+  .bin-btn:active{transform:scale(.97)}
+  .feedback{margin-top:14px;border-radius:12px;padding:13px 14px;font-size:14.5px;display:none}
+  .feedback.ok{display:block;background:var(--green3);color:#14532d}
+  .feedback.no{display:block;background:#fee2e2;color:#7f1d1d}
+  .best-line{text-align:center;font-size:13px;color:var(--muted);margin-top:12px}
+
+  /* ---------- log ---------- */
+  .progress{height:12px;background:#e7e5e4;border-radius:999px;overflow:hidden;margin:8px 0 4px}
+  .progress > div{height:100%;background:var(--green2)}
+  .kg-row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+  .kg{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:9px 16px;
+    font-size:14px;font-weight:700}
+  .kg.sel{background:var(--green);border-color:var(--green);color:#fff}
+  .log-cat{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+  .log-cat button{border:1.5px solid var(--line);background:#fff;border-radius:12px;
+    padding:12px 8px;font-size:14px;font-weight:700;text-align:left}
+  .log-cat button.sel{border-color:var(--green2);background:var(--green3)}
+  .log-cat button .d{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+  .history{list-style:none}
+  .history li{display:flex;justify-content:space-between;gap:10px;padding:10px 0;
+    border-bottom:1px solid var(--line);font-size:14px}
+  .history li:last-child{border-bottom:none}
+  .history .del{background:none;border:none;color:var(--b3);font-size:18px;line-height:1;padding:0 4px}
+  .co2-note{font-size:12px;color:var(--muted);margin-top:8px}
+
+  /* ---------- bank sampah ---------- */
+  .bs-card{display:flex;gap:12px;align-items:flex-start}
+  .bs-card .ic{flex:none;width:44px;height:44px;border-radius:12px;background:var(--green3);
+    display:flex;align-items:center;justify-content:center;font-size:22px}
+  .bs-card b{font-size:15.5px}
+  .bs-card p{font-size:13.5px}
+  .bs-card a{color:var(--green2);font-weight:700;font-size:13.5px;text-decoration:none}
+  .add-form input{width:100%;padding:11px 13px;border:1.5px solid var(--line);border-radius:10px;
+    font-size:15px;margin-bottom:8px;outline:none}
+  .add-form input:focus{border-color:var(--green2)}
+
+  footer{text-align:center;color:var(--muted);font-size:12px;padding:18px 16px 0}
+  footer a{color:var(--green2)}
+  @media (min-width:560px){ .item-grid{grid-template-columns:1fr 1fr 1fr} }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="topbar">
+    <div class="logo">
+      <!-- recycle mark -->
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 19.5 4.5 15 7 10.5"/><path d="M4.5 15h6.2"/><path d="M17 4.5 19.5 9 17 13.5"/><path d="M19.5 9h-6.2"/><path d="M12 4.5 9.5 9 12 13.5"/><path d="M9.5 9h5"/></svg>
+      <div><b>PILAH</b><small data-i18n="tagline">Asisten Pilah Sampah</small></div>
+    </div>
+    <button class="lang-toggle" id="langBtn" aria-label="Switch language">EN</button>
+  </div>
+  <p class="tagline" data-i18n="hero">Sampah yang dipilah dengan benar bisa didaur ulang — yang tercampur hanya berakhir di TPA.</p>
+</header>
+
+<main>
+  <!-- ================= HOME ================= -->
+  <section class="page active" id="page-home">
+    <div class="stat-hero">
+      <div class="big"><span data-i18n="statPrefix">Indonesia menghasilkan</span><br>51,8 <span data-i18n="statUnit">juta ton sampah / tahun</span></div>
+      <p data-i18n="statNote">74% di antaranya belum terkelola dengan baik. Pilah dari rumah adalah langkah pertama yang paling murah dan paling berdampak.</p>
+      <p class="muted" style="color:rgba(255,255,255,.75)" data-i18n="statSource">Sumber: Kementerian Lingkungan Hidup dan Kehutanan, via Waste4Change Impact Report 2025.</p>
+    </div>
+
+    <h2 data-i18n="yourImpact">Dampakmu sejauh ini</h2>
+    <p class="sub" data-i18n="yourImpactSub">Tersimpan di perangkatmu — tanpa akun, tanpa server.</p>
+    <div class="stat-grid">
+      <div class="stat"><div class="n" id="stTotal">0 kg</div><div class="l" data-i18n="stTotal">Sampah tercatat</div></div>
+      <div class="stat"><div class="n" id="stCo2">0 kg</div><div class="l" data-i18n="stCo2">Estimasi CO₂ dihindari</div></div>
+      <div class="stat"><div class="n" id="stStreak">0</div><div class="l" data-i18n="stStreak">Hari beruntun mencatat</div></div>
+      <div class="stat"><div class="n" id="stScore">0</div><div class="l" data-i18n="stScore">Skor terbaik game Pilah</div></div>
+    </div>
+
+    <h2 data-i18n="fourBins">Empat tempat sampah, empat nasib</h2>
+    <p class="sub" data-i18n="fourBinsSub">Ketuk salah satu untuk melihat contoh isinya.</p>
+    <div class="bin-legend" id="binLegend"></div>
+
+    <div class="card" style="margin-top:14px">
+      <h3 data-i18n="howTitle">Cara pakai PILAH</h3>
+      <ol class="steps">
+        <li data-i18n="step1"><b>Cek Sampah</b> — cari barangmu, lihat tempatnya &amp; cara menyiapkannya (bilas, pipihkan, pisahkan tutup).</li>
+        <li data-i18n="step2"><b>Main Pilah</b> — game 10 ronde yang melatihmu memilah cepat dan benar.</li>
+        <li data-i18n="step3"><b>Catat Sampah</b> — timbang dan catat tiap kategori, pantau target mingguanmu.</li>
+        <li data-i18n="step4"><b>Bank Sampah</b> — antar sampah daur ulangmu ke titik pengumpulan terdekat.</li>
+      </ol>
+      <button class="btn block" style="margin-top:14px" onclick="go('guide')" data-i18n="ctaCheck">Cek sampah pertamamu →</button>
+    </div>
+  </section>
+
+  <!-- ================= GUIDE ================= -->
+  <section class="page" id="page-guide">
+    <h2 data-i18n="guideTitle">Cek Sampah</h2>
+    <p class="sub" data-i18n="guideSub">Ketik nama barang — PILAH memberitahu tempatnya dan cara menyiapkannya.</p>
+    <input class="search" id="search" type="search" data-i18n-ph="searchPh" placeholder="Contoh: botol plastik, baterai, kulit pisang…">
+    <div class="chips" id="chips"></div>
+    <div class="item-grid" id="itemGrid"></div>
+    <p class="empty" id="emptyMsg" style="display:none" data-i18n="emptyMsg">Tidak ketemu. Coba kata lain, atau cek kategori di atas.</p>
+    <p class="muted" style="margin-top:14px" data-i18n="guideNote">Klasifikasi mengikuti pedoman umum pemilahan Indonesia (organik / anorganik daur ulang / B3 / residu). Aturan daerahmu bisa berbeda — ikuti aturan bank sampah setempat.</p>
+  </section>
+
+  <!-- ================= GAME ================= -->
+  <section class="page" id="page-game">
+    <h2 data-i18n="gameTitle">Main Pilah</h2>
+    <p class="sub" data-i18n="gameSub">10 ronde. Masukkan tiap barang ke tempat sampah yang benar sebelum waktu habis. Benar +10, beruntun +5.</p>
+
+    <div id="gameStart" class="game-hero">
+      <div class="trophy">♻️</div>
+      <h3 data-i18n="gameReady">Siap memilah?</h3>
+      <p class="sub" data-i18n="gameReadySub">Rata-rata orang salah memilah 1 dari 3 barang. Latihan 2 menit ini memperbaikinya.</p>
+      <button class="btn block" onclick="startGame()" data-i18n="gameStartBtn">Mulai main</button>
+      <p class="best-line"><span data-i18n="bestScore">Skor terbaik</span>: <b id="bestScore">0</b></p>
+    </div>
+
+    <div id="gamePlay" style="display:none">
+      <div class="score-row">
+        <div class="score-box"><div class="n" id="gScore">0</div><div class="l" data-i18n="gScore">Skor</div></div>
+        <div class="score-box"><div class="n" id="gRound">1/10</div><div class="l" data-i18n="gRound">Ronde</div></div>
+        <div class="score-box"><div class="n" id="gStreak">0</div><div class="l" data-i18n="gStreak">Beruntun</div></div>
+      </div>
+      <div class="timer" id="timerBar"><div style="width:100%"></div></div>
+      <div class="game-item">
+        <div class="qi" data-i18n="gWhere">Barang ini masuk ke mana?</div>
+        <div class="qn" id="gItemName">—</div>
+        <div class="qe" id="gItemNameEn">—</div>
+      </div>
+      <div class="bin-btns" id="binBtns"></div>
+      <div class="feedback" id="feedback"></div>
+    </div>
+
+    <div id="gameEnd" style="display:none" class="game-hero">
+      <div class="trophy">🏆</div>
+      <h3 id="endTitle">Selesai!</h3>
+      <p class="sub" id="endText"></p>
+      <div class="score-row">
+        <div class="score-box"><div class="n" id="endScore">0</div><div class="l" data-i18n="gScore">Skor</div></div>
+        <div class="score-box"><div class="n" id="endCorrect">0/10</div><div class="l" data-i18n="gCorrect">Benar</div></div>
+        <div class="score-box"><div class="n" id="endBest">0</div><div class="l" data-i18n="bestScore">Skor terbaik</div></div>
+      </div>
+      <div class="card" style="text-align:left"><h3 data-i18n="gReview">Yang perlu diingat</h3><div id="mistakes"></div></div>
+      <button class="btn block" onclick="startGame()" data-i18n="gAgain">Main lagi</button>
+      <button class="btn ghost block" style="margin-top:10px" onclick="go('guide')" data-i18n="gLearn">Pelajari di Cek Sampah</button>
+    </div>
+  </section>
+
+  <!-- ================= LOG ================= -->
+  <section class="page" id="page-log">
+    <h2 data-i18n="logTitle">Catat Sampah</h2>
+    <p class="sub" data-i18n="logSub">Timbang (kira-kira boleh) dan catat. PILAH menghitung progres mingguan dan estimasi CO₂ yang dihindari.</p>
+
+    <div class="card">
+      <h3 data-i18n="logGoal">Target mingguan</h3>
+      <div class="progress"><div id="goalBar" style="width:0%"></div></div>
+      <p style="font-size:14px"><b id="goalText">0 / 5 kg</b> <span class="muted" data-i18n="logGoalNote">— target bisa diubah di bawah</span></p>
+      <label class="muted" data-i18n="logGoalSet">Target (kg/minggu):</label>
+      <input type="number" id="goalInput" min="1" max="100" value="5" style="width:90px;padding:8px;border:1.5px solid var(--line);border-radius:10px;font-size:15px;margin-left:6px">
+    </div>
+
+    <div class="card">
+      <h3 data-i18n="logAdd">Tambah catatan</h3>
+      <div class="log-cat" id="logCats"></div>
+      <label class="muted" data-i18n="logWeight">Berat:</label>
+      <div class="kg-row" id="kgRow">
+        <button class="kg" data-kg="0.1">0,1 kg</button>
+        <button class="kg sel" data-kg="0.25">0,25 kg</button>
+        <button class="kg" data-kg="0.5">0,5 kg</button>
+        <button class="kg" data-kg="1">1 kg</button>
+        <button class="kg" data-kg="2">2 kg</button>
+      </div>
+      <button class="btn block" onclick="addLog()" data-i18n="logAddBtn">Simpan catatan</button>
+    </div>
+
+    <div class="card">
+      <h3 data-i18n="logTotals">Total per kategori</h3>
+      <div id="totals"></div>
+      <p class="co2-note" data-i18n="co2Note">Estimasi CO₂ dihitung dari faktor umum (daur ulang ±1,5 kg CO₂e/kg, kompos ±0,8, B3 ±0,3, residu 0). Ini estimasi kasar, bukan pengukuran resmi — dipakai untuk memotivasi, bukan mengklaim.</p>
+    </div>
+
+    <div class="card">
+      <h3 data-i18n="logHistory">Riwayat</h3>
+      <ul class="history" id="history"></ul>
+      <p class="empty" id="historyEmpty" data-i18n="logEmpty">Belum ada catatan. Catat sampah pertamamu di atas.</p>
+      <button class="btn ghost small" onclick="clearLog()" data-i18n="logClear">Hapus semua riwayat</button>
+    </div>
+  </section>
+
+  <!-- ================= BANK SAMPAH ================= -->
+  <section class="page" id="page-bank">
+    <h2 data-i18n="bankTitle">Bank Sampah</h2>
+    <p class="sub" data-i18n="bankSub">Sampah daur ulang yang sudah dipilah punya nilai — antar ke titik pengumpulan, jangan ke TPA.</p>
+
+    <div class="card bs-card">
+      <div class="ic">🏦</div>
+      <div>
+        <b>Waste4Change</b>
+        <p data-i18n="w4cDesc">Layanan pengumpulan &amp; daur ulang terbesar di Indonesia (sejak 2014, 20.000+ titik pengumpulan). Kirim sampah terpilah via aplikasi/website mereka.</p>
+        <a href="https://w4c.id" target="_blank" rel="noopener">w4c.id ↗</a>
+      </div>
+    </div>
+
+    <div class="card bs-card">
+      <div class="ic">📍</div>
+      <div>
+        <b data-i18n="mapsTitle">Bank sampah terdekat</b>
+        <p data-i18n="mapsDesc">Cari bank sampah di sekitarmu lewat Google Maps — ribuan bank sampah komunitas terdaftar di sana.</p>
+        <a href="https://www.google.com/maps/search/bank+sampah" target="_blank" rel="noopener" data-i18n="mapsLink">Buka Maps: “bank sampah” ↗</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 data-i18n="myBanks">Bank sampah lokalku</h3>
+      <p class="muted" data-i18n="myBanksSub">Simpan titik langgananmu di sini — tersimpan di perangkatmu.</p>
+      <div id="myBanks"></div>
+      <div class="add-form" style="margin-top:12px">
+        <input id="bsName" data-i18n-ph="bsNamePh" placeholder="Nama — contoh: Bank Sampah Mekar Sari">
+        <input id="bsInfo" data-i18n-ph="bsInfoPh" placeholder="Alamat / jadwal — contoh: Jl. Merdeka No. 12, Sabtu 08.00">
+        <button class="btn block" onclick="addBank()" data-i18n="bsAdd">Tambah bank sampah</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 data-i18n="prepTitle">Siapkan sebelum diantar</h3>
+      <ol class="steps">
+        <li data-i18n="prep1">Bilas botol &amp; wadah dari sisa makanan — bau membuat sampah ditolak.</li>
+        <li data-i18n="prep2">Pipihkan kardus &amp; botol plastik supaya muat banyak.</li>
+        <li data-i18n="prep3">Pisahkan tutup botol dan label — jenis plastiknya berbeda.</li>
+        <li data-i18n="prep4">Kumpulkan B3 (baterai, lampu, obat) di wadah tertutup terpisah — jangan dicampur.</li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span data-i18n="foot1">PILAH — dibuat untuk Arbiter Hacks V1 (Theme: Rethinking Waste).</span><br>
+  <span data-i18n="foot2">Tanpa akun, tanpa server, tanpa biaya. Datamu hanya tersimpan di perangkatmu.</span>
+</footer>
+
+<nav id="bottomNav"></nav>
+
+<div class="sheet" id="sheet" onclick="if(event.target===this)closeSheet()">
+  <div class="sheet-card" id="sheetCard"></div>
+</div>
+
+<script>
+"use strict";
+/* ================================================================
+   DATA — 64 common Indonesian household items.
+   Bins: organik | daur | b3 | residu
+   ================================================================ */
+const BINS = {
+  organik:{color:"#16a34a"},
+  daur:{color:"#2563eb"},
+  b3:{color:"#dc2626"},
+  residu:{color:"#6b7280"},
+};
+const ITEMS = [
+  // ---- ORGANIK (16) ----
+  {id:"Sisa nasi",en:"Leftover rice",bin:"organik",tip:"Masukkan komposter atau pakan ternak. Jangan buang ke selokan.",tipEn:"Compost it or feed livestock. Never pour down the drain."},
+  {id:"Kulit pisang",en:"Banana peel",bin:"organik",tip:"Kompos — kaya kalium, bagus untuk tanaman.",tipEn:"Compost — rich in potassium, great for plants."},
+  {id:"Kulit jeruk",en:"Orange peel",bin:"organik",tip:"Kompos. Bisa juga jadi pembersih alami bila direndam cuka.",tipEn:"Compost. Can also become a natural cleaner soaked in vinegar."},
+  {id:"Sisa sayur",en:"Vegetable scraps",bin:"organik",tip:"Kompos. Rebus jadi kaldu dulu kalau masih layak.",tipEn:"Compost. Simmer into stock first if still usable."},
+  {id:"Ampas kopi",en:"Coffee grounds",bin:"organik",tip:"Kompos atau pupuk tanaman. Jangan buang ke wastafel.",tipEn:"Compost or plant fertilizer. Don't pour down the sink."},
+  {id:"Kantong teh",en:"Tea bag",bin:"organik",tip:"Buka kantongnya, buang staples logam ke B3, ampas ke kompos.",tipEn:"Open the bag, put the metal staple in hazardous waste, grounds in compost."},
+  {id:"Kulit telur",en:"Eggshells",bin:"organik",tip:"Keringkan, tumbuk halus, tabur ke tanaman sebagai kalsium.",tipEn:"Dry, crush, and sprinkle on plants as calcium."},
+  {id:"Daun kering",en:"Dry leaves",bin:"organik",tip:"Kompos atau mulsa penutup tanah.",tipEn:"Compost or use as soil mulch."},
+  {id:"Tulang ayam / ikan",en:"Chicken / fish bones",bin:"organik",tip:"Kompos (butuh waktu lama) atau kubur. Jangan ke tempat sampah daur ulang.",tipEn:"Compost (slow) or bury. Never in the recycling bin."},
+  {id:"Roti basi",en:"Stale bread",bin:"organik",tip:"Kompos. Roti keras bisa jadi remah roti dulu.",tipEn:"Compost. Hard bread can become breadcrumbs first."},
+  {id:"Kulit bawang",en:"Onion peels",bin:"organik",tip:"Kompos — atau rebus jadi kaldu sayur.",tipEn:"Compost — or simmer into vegetable stock."},
+  {id:"Ampas kelapa",en:"Coconut pulp",bin:"organik",tip:"Kompos. Bisa juga jadi pakan ternak.",tipEn:"Compost. Also usable as animal feed."},
+  {id:"Sisa buah",en:"Fruit leftovers",bin:"organik",tip:"Kompos. Buah busuk jangan dicampur sampah plastik.",tipEn:"Compost. Don't mix rotten fruit with plastic waste."},
+  {id:"Bunga layu",en:"Wilted flowers",bin:"organik",tip:"Kompos. Lepas dulu pita / kawat pengikatnya.",tipEn:"Compost. Remove ribbons and wire ties first."},
+  {id:"Serbuk gergaji",en:"Sawdust (untreated wood)",bin:"organik",tip:"Kompos atau alas kandang. Hanya kayu tanpa cat / vernis.",tipEn:"Compost or animal bedding. Only untreated, unpainted wood."},
+  {id:"Kotoran hewan",en:"Pet waste",bin:"organik",tip:"Kubur atau kompos khusus. Jangan buang ke sungai.",tipEn:"Bury or use a dedicated composter. Never into rivers."},
+  // ---- DAUR ULANG (16) ----
+  {id:"Botol plastik PET",en:"PET plastic bottle",bin:"daur",tip:"Bilas, pipihkan, pisahkan tutupnya. Botol paling bernilai di bank sampah.",tipEn:"Rinse, flatten, remove the cap. The most valuable item at waste banks."},
+  {id:"Botol kaca",en:"Glass bottle",bin:"daur",tip:"Bilas dan keringkan. Kaca bisa didaur ulang tanpa batas.",tipEn:"Rinse and dry. Glass can be recycled endlessly."},
+  {id:"Toples kaca",en:"Glass jar",bin:"daur",tip:"Bilas, lepas tutup logamnya (tutup ke daur ulang logam).",tipEn:"Rinse, remove the metal lid (lid goes to metal recycling)."},
+  {id:"Kaleng minuman",en:"Drink can (aluminium)",bin:"daur",tip:"Bilas, pipihkan. Aluminium sangat bernilai — daur ulangnya hemat 95% energi.",tipEn:"Rinse, crush. Aluminium is valuable — recycling saves 95% of the energy."},
+  {id:"Kaleng makanan",en:"Food tin can",bin:"daur",tip:"Bilas bersih dari sisa makanan, keringkan sebelum dikumpulkan.",tipEn:"Rinse off food residue and dry before collecting."},
+  {id:"Kardus",en:"Cardboard box",bin:"daur",tip:"Lipat / pipihkan, jaga tetap kering. Kardus basah tidak laku.",tipEn:"Flatten and keep dry. Wet cardboard has no value."},
+  {id:"Koran & majalah",en:"Newspaper & magazines",bin:"daur",tip:"Ikat jadi satu bundel. Kertas basah / berminyak pindah ke residu.",tipEn:"Bundle together. Wet or greasy paper goes to residual waste."},
+  {id:"Kertas HVS",en:"Office paper",bin:"daur",tip:"Kertas bekas bisa dipakai dua sisi dulu sebelum didaur ulang.",tipEn:"Use both sides first, then recycle."},
+  {id:"Kantong kertas",en:"Paper bag",bin:"daur",tip:"Lipat rapi. Kantong kertas berlapis plastik / berminyak = residu.",tipEn:"Fold neatly. Plastic-lined or greasy bags are residual waste."},
+  {id:"Wadah plastik PP",en:"PP plastic container (#5)",bin:"daur",tip:"Bilas bersih. Cek kode segitiga di bawah wadah: PP (5) diterima luas.",tipEn:"Rinse clean. Check the triangle code underneath: PP (5) is widely accepted."},
+  {id:"Botol sampo plastik",en:"Plastic shampoo bottle",bin:"daur",tip:"Bilas, lepas tutup & pompa (pompa biasanya residu karena ada pegas logam).",tipEn:"Rinse, remove cap and pump (pumps are usually residual — they contain a metal spring)."},
+  {id:"Tutup botol plastik",en:"Plastic bottle cap",bin:"daur",tip:"Kumpulkan terpisah — tutup biasanya plastik PP, beda dengan botol PET.",tipEn:"Collect separately — caps are usually PP, different from PET bottles."},
+  {id:"Ember plastik",en:"Plastic bucket",bin:"daur",tip:"Cuci bersih. Plastik keras seperti ini masih laku di pengepul.",tipEn:"Wash clean. Hard plastics like this still sell to collectors."},
+  {id:"Kaleng susu",en:"Milk powder tin",bin:"daur",tip:"Bilas, keringkan, tutup plastiknya dipisah.",tipEn:"Rinse, dry, separate the plastic lid."},
+  {id:"Gelas plastik",en:"Plastic cup",bin:"daur",tip:"Bilas dan tumpuk. Gelas sekali pakai yang kotor = residu.",tipEn:"Rinse and stack. Dirty single-use cups are residual waste."},
+  {id:"Karton minuman",en:"Drink carton (Tetra Pak)",bin:"daur",tip:"Bilas, pipihkan. Hanya diterima di pengepul tertentu — tanya bank sampahmu.",tipEn:"Rinse, flatten. Only some collectors accept it — ask your waste bank."},
+  // ---- B3 (16) ----
+  {id:"Baterai AA / AAA",en:"AA / AAA battery",bin:"b3",tip:"JANGAN dibuang sembarangan — 1 baterai mencemari 600.000 liter air. Kumpulkan & antar ke drop point B3.",tipEn:"NEVER toss in regular trash — one battery can pollute 600,000 litres of water. Collect and take to a hazardous drop point."},
+  {id:"Baterai HP",en:"Phone battery",bin:"b3",tip:"Baterai menggelembung mudah terbakar. Bungkus lakban di kutubnya, antar ke toko HP / drop point.",tipEn:"Swollen batteries can catch fire. Tape the terminals and take to a phone shop or drop point."},
+  {id:"Lampu neon / CFL",en:"Fluorescent / CFL lamp",bin:"b3",tip:"Mengandung merkuri. Jangan pecahkan — bungkus & antar ke drop point B3.",tipEn:"Contains mercury. Don't break it — wrap it and take to a hazardous drop point."},
+  {id:"Bohlam LED",en:"LED bulb",bin:"b3",tip:"Mengandung komponen elektronik. Antar ke drop point elektronik / B3.",tipEn:"Contains electronic parts. Take to an e-waste / hazardous drop point."},
+  {id:"Obat kedaluwarsa",en:"Expired medicine",bin:"b3",tip:"Antar ke apotek / puskesmas — jangan buang ke toilet atau tempat sampah biasa.",tipEn:"Return to a pharmacy or clinic — never flush or bin it."},
+  {id:"Cat sisa",en:"Leftover paint",bin:"b3",tip:"Tutup rapat, simpan untuk perbaikan. Sisa cat cair jangan dituang ke selokan.",tipEn:"Seal tightly and keep for touch-ups. Never pour liquid paint down the drain."},
+  {id:"Aki bekas",en:"Used car battery",bin:"b3",tip:"Sangat beracun (timbal + asam). Tukarkan ke toko aki — biasanya ada nilai tukar.",tipEn:"Highly toxic (lead + acid). Trade it in at a battery shop — usually worth money."},
+  {id:"HP rusak",en:"Broken phone",bin:"b3",tip:"E-waste: logam berharganya bisa dipulihkan. Antar ke drop point elektronik.",tipEn:"E-waste: its precious metals can be recovered. Take to an e-waste drop point."},
+  {id:"Charger rusak",en:"Broken charger",bin:"b3",tip:"Kabel & adaptor = e-waste. Jangan campur sampah biasa.",tipEn:"Cables and adapters are e-waste. Don't mix with regular trash."},
+  {id:"Kaleng aerosol",en:"Aerosol can",bin:"b3",tip:"Kosongkan isinya dulu, jangan ditusuk / dibakar. Antar ke drop point B3.",tipEn:"Empty it first, never puncture or burn. Take to a hazardous drop point."},
+  {id:"Termometer raksa",en:"Mercury thermometer",bin:"b3",tip:"Merkuri sangat beracun. Kalau pecah, jangan disapu — hubungi petugas kebersihan setempat.",tipEn:"Mercury is highly toxic. If broken, don't sweep it — call local sanitation services."},
+  {id:"Minyak goreng bekas",en:"Used cooking oil",bin:"b3",tip:"Tampung di botol, jangan buang ke selokan (menyumbat & mencemari air). Antar ke pengepul minyak jelantah.",tipEn:"Store in a bottle, never pour down the drain (clogs pipes, pollutes water). Take to a used-oil collector."},
+  {id:"Tinta printer",en:"Printer ink cartridge",bin:"b3",tip:"Kembalikan ke toko / program isi ulang. Kartrid bisa di-refill berkali-kali.",tipEn:"Return to a shop or refill program. Cartridges can be refilled many times."},
+  {id:"Kemasan pembersih",en:"Cleaning product bottle",bin:"b3",tip:"Habiskan isinya, bilas, baru ke daur ulang plastik. Sisa cairan jangan dituang ke tanah.",tipEn:"Use it up, rinse, then recycle the plastic. Never pour leftover chemicals on soil."},
+  {id:"Pestisida",en:"Pesticide container",bin:"b3",tip:"Bilas 3x, jangan dipakai ulang untuk air minum. Antar ke drop point B3.",tipEn:"Rinse 3 times, never reuse for drinking water. Take to a hazardous drop point."},
+  {id:"Korek gas bekas",en:"Used gas lighter",bin:"b3",tip:"Pastikan gasnya habis & tidak bocor. Antar ke drop point B3.",tipEn:"Make sure it's empty and not leaking. Take to a hazardous drop point."},
+  // ---- RESIDU (16) ----
+  {id:"Styrofoam",en:"Styrofoam",bin:"residu",tip:"Hampir tidak bisa didaur ulang. Kurangi pakai — bawa wadah sendiri saat beli makanan.",tipEn:"Almost unrecyclable. Reduce use — bring your own container when buying food."},
+  {id:"Popok sekali pakai",en:"Disposable diaper",bin:"residu",tip:"Buang kotorannya ke toilet dulu, bungkus rapat, masuk residu.",tipEn:"Empty solids into the toilet first, wrap tightly, bin as residual."},
+  {id:"Pembalut",en:"Sanitary pad",bin:"residu",tip:"Bungkus rapat sebelum dibuang ke residu.",tipEn:"Wrap tightly before binning as residual."},
+  {id:"Puntung rokok",en:"Cigarette butt",bin:"residu",tip:"Mengandung plastik & racun. Matikan total, buang ke residu — jangan ke selokan.",tipEn:"Contains plastic and toxins. Extinguish fully, bin as residual — never into drains."},
+  {id:"Tisu bekas pakai",en:"Used tissue",bin:"residu",tip:"Seratnya terlalu pendek untuk didaur ulang. Masuk residu.",tipEn:"Fibres are too short to recycle. Residual waste."},
+  {id:"Kemasan sachet",en:"Sachet packaging",bin:"residu",tip:"Plastik berlapis aluminium — tidak bisa dipisah. Kurangi dengan beli kemasan besar / isi ulang.",tipEn:"Multi-layer plastic-foil — can't be separated. Reduce by buying bulk or refill packs."},
+  {id:"Sedotan plastik",en:"Plastic straw",bin:"residu",tip:"Terlalu kecil untuk mesin sortir. Pakai sedotan stainless / bambu yang bisa dicuci.",tipEn:"Too small for sorting machines. Use a reusable steel or bamboo straw."},
+  {id:"Kemasan snack",en:"Snack packaging",bin:"residu",tip:"Lapisan metalized tidak bisa didaur ulang. Pilih camilan kemasan kertas / curah.",tipEn:"Metalized layers can't be recycled. Choose paper-packed or bulk snacks."},
+  {id:"Pecahan keramik",en:"Broken ceramics",bin:"residu",tip:"Bukan kaca — tidak bisa masuk daur ulang kaca. Bungkus koran agar tidak melukai petugas.",tipEn:"Not glass — can't go in glass recycling. Wrap in newspaper so it doesn't cut workers."},
+  {id:"Karet gelang",en:"Rubber band",bin:"residu",tip:"Kumpulkan & pakai ulang selagi bisa. Yang rusak masuk residu.",tipEn:"Reuse while you can. Broken ones go to residual."},
+  {id:"Permen karet",en:"Chewing gum",bin:"residu",tip:"Mengandung plastik. Bungkus tisu dulu sebelum dibuang.",tipEn:"Contains plastic. Wrap in tissue before binning."},
+  {id:"Masker sekali pakai",en:"Disposable mask",bin:"residu",tip:"Potong talinya (melindungi hewan), bungkus, masuk residu.",tipEn:"Cut the straps (protects animals), wrap, bin as residual."},
+  {id:"Sarung tangan karet",en:"Rubber gloves",bin:"residu",tip:"Masuk residu. Sarung tangan medis bekas pakai = limbah medis, jangan dicampur.",tipEn:"Residual waste. Used medical gloves are medical waste — keep separate."},
+  {id:"Spons cuci piring",en:"Dish sponge",bin:"residu",tip:"Tidak bisa didaur ulang. Ganti dengan spons loofah / kain yang bisa dicuci.",tipEn:"Not recyclable. Switch to a loofah or washable cloth."},
+  {id:"Sikat gigi",en:"Toothbrush",bin:"residu",tip:"Plastik campuran + nilon. Pakai sikat bambu — gagangnya bisa dikompos.",tipEn:"Mixed plastic + nylon. Try a bamboo brush — its handle can be composted."},
+  {id:"Kantong plastik kotor",en:"Dirty plastic bag",bin:"residu",tip:"Plastik berminyak / kotor tidak diterima daur ulang. Cuci dulu kalau mau didaur ulang.",tipEn:"Greasy or dirty plastic isn't accepted for recycling. Wash it first if you want it recycled."},
+];
+
+/* CO2e avoided per kg logged, by bin (rough estimates — see README). */
+const CO2 = {organik:0.8, daur:1.5, b3:0.3, residu:0};
+
+/* ================================================================
+   I18N — every user-facing string, Indonesian + English.
+   ================================================================ */
+const I18N = {
+id:{
+  tagline:"Asisten Pilah Sampah",
+  hero:"Sampah yang dipilah dengan benar bisa didaur ulang — yang tercampur hanya berakhir di TPA.",
+  statPrefix:"Indonesia menghasilkan", statUnit:"juta ton sampah / tahun",
+  statNote:"74% di antaranya belum terkelola dengan baik. Pilah dari rumah adalah langkah pertama yang paling murah dan paling berdampak.",
+  statSource:"Sumber: Kementerian Lingkungan Hidup dan Kehutanan, via Waste4Change Impact Report 2025.",
+  yourImpact:"Dampakmu sejauh ini", yourImpactSub:"Tersimpan di perangkatmu — tanpa akun, tanpa server.",
+  stTotal:"Sampah tercatat", stCo2:"Estimasi CO₂ dihindari", stStreak:"Hari beruntun mencatat", stScore:"Skor terbaik game Pilah",
+  fourBins:"Empat tempat sampah, empat nasib", fourBinsSub:"Ketuk salah satu untuk melihat contoh isinya.",
+  howTitle:"Cara pakai PILAH",
+  step1:"Cek Sampah — cari barangmu, lihat tempatnya & cara menyiapkannya (bilas, pipihkan, pisahkan tutup).",
+  step2:"Main Pilah — game 10 ronde yang melatihmu memilah cepat dan benar.",
+  step3:"Catat Sampah — timbang dan catat tiap kategori, pantau target mingguanmu.",
+  step4:"Bank Sampah — antar sampah daur ulangmu ke titik pengumpulan terdekat.",
+  ctaCheck:"Cek sampah pertamamu →",
+  guideTitle:"Cek Sampah", guideSub:"Ketik nama barang — PILAH memberitahu tempatnya dan cara menyiapkannya.",
+  searchPh:"Contoh: botol plastik, baterai, kulit pisang…",
+  emptyMsg:"Tidak ketemu. Coba kata lain, atau cek kategori di atas.",
+  guideNote:"Klasifikasi mengikuti pedoman umum pemilahan Indonesia (organik / anorganik daur ulang / B3 / residu). Aturan daerahmu bisa berbeda — ikuti aturan bank sampah setempat.",
+  gameTitle:"Main Pilah", gameSub:"10 ronde. Masukkan tiap barang ke tempat sampah yang benar sebelum waktu habis. Benar +10, beruntun +5.",
+  gameReady:"Siap memilah?", gameReadySub:"Rata-rata orang salah memilah 1 dari 3 barang. Latihan 2 menit ini memperbaikinya.",
+  gameStartBtn:"Mulai main", bestScore:"Skor terbaik",
+  gScore:"Skor", gRound:"Ronde", gStreak:"Beruntun", gWhere:"Barang ini masuk ke mana?", gCorrect:"Benar",
+  gReview:"Yang perlu diingat", gAgain:"Main lagi", gLearn:"Pelajari di Cek Sampah",
+  endGreat:"Luar biasa! Kamu pemilah andal.", endGood:"Bagus! Sedikit lagi sempurna.", endOk:"Lumayan — latihan lagi yuk.",
+  correct:"Benar! +", correctStreak:" Benar beruntun! +",
+  wrong:"Belum tepat. ", goesTo:" masuk ke ",
+  logTitle:"Catat Sampah", logSub:"Timbang (kira-kira boleh) dan catat. PILAH menghitung progres mingguan dan estimasi CO₂ yang dihindari.",
+  logGoal:"Target mingguan", logGoalNote:"— target bisa diubah di bawah", logGoalSet:"Target (kg/minggu):",
+  logAdd:"Tambah catatan", logWeight:"Berat:", logAddBtn:"Simpan catatan",
+  logTotals:"Total per kategori",
+  co2Note:"Estimasi CO₂ dihitung dari faktor umum (daur ulang ±1,5 kg CO₂e/kg, kompos ±0,8, B3 ±0,3, residu 0). Ini estimasi kasar, bukan pengukuran resmi — dipakai untuk memotivasi, bukan mengklaim.",
+  logHistory:"Riwayat", logEmpty:"Belum ada catatan. Catat sampah pertamamu di atas.", logClear:"Hapus semua riwayat",
+  logSaved:"Tersimpan!", logConfirm:"Hapus semua riwayat? Tindakan ini tidak bisa dibatalkan.",
+  bankTitle:"Bank Sampah", bankSub:"Sampah daur ulang yang sudah dipilah punya nilai — antar ke titik pengumpulan, jangan ke TPA.",
+  w4cDesc:"Layanan pengumpulan & daur ulang terbesar di Indonesia (sejak 2014, 20.000+ titik pengumpulan). Kirim sampah terpilah via aplikasi/website mereka.",
+  mapsTitle:"Bank sampah terdekat", mapsDesc:"Cari bank sampah di sekitarmu lewat Google Maps — ribuan bank sampah komunitas terdaftar di sana.", mapsLink:"Buka Maps: “bank sampah” ↗",
+  myBanks:"Bank sampah lokalku", myBanksSub:"Simpan titik langgananmu di sini — tersimpan di perangkatmu.",
+  bsNamePh:"Nama — contoh: Bank Sampah Mekar Sari", bsInfoPh:"Alamat / jadwal — contoh: Jl. Merdeka No. 12, Sabtu 08.00",
+  bsAdd:"Tambah bank sampah", bsEmpty:"Belum ada. Tambahkan bank sampah langgananmu di bawah.", bsNeedName:"Isi nama bank sampah dulu.",
+  prepTitle:"Siapkan sebelum diantar",
+  prep1:"Bilas botol & wadah dari sisa makanan — bau membuat sampah ditolak.",
+  prep2:"Pipihkan kardus & botol plastik supaya muat banyak.",
+  prep3:"Pisahkan tutup botol dan label — jenis plastiknya berbeda.",
+  prep4:"Kumpulkan B3 (baterai, lampu, obat) di wadah tertutup terpisah — jangan dicampur.",
+  foot1:"PILAH — dibuat untuk Arbiter Hacks V1 (Theme: Rethinking Waste).",
+  foot2:"Tanpa akun, tanpa server, tanpa biaya. Datamu hanya tersimpan di perangkatmu.",
+  navHome:"Beranda", navGuide:"Cek Sampah", navGame:"Main", navLog:"Catat", navBank:"Bank Sampah",
+  all:"Semua", tipLabel:"Yang harus dilakukan", binDesc:{
+    organik:"Sisa makanan & alam — jadi kompos, bukan gas metana di TPA.",
+    daur:"Bisa jadi barang baru — bilas & keringkan sebelum dikumpulkan.",
+    b3:"Beracun — jangan campur sampah biasa, antar ke drop point.",
+    residu:"Tidak bisa didaur ulang — kurangi pemakaiannya."},
+  binName:{organik:"Organik", daur:"Daur Ulang", b3:"B3 (Berbahaya)", residu:"Residu"},
+  binShort:{organik:"Organik", daur:"Daur Ulang", b3:"B3", residu:"Residu"},
+  examples:"Contoh:", close:"Tutup",
+  totalKg:"kg tercatat", co2Eq:"setara",
+  trees:"pohon / tahun", weekOf:"minggu ini",
+  noMistakes:"Sempurna — tidak ada yang salah! 🎉",
+  confirmClear:"Hapus semua riwayat?",
+},
+en:{
+  tagline:"Waste Sorting Assistant",
+  hero:"Waste sorted correctly can be recycled — mixed waste only ends up in landfill.",
+  statPrefix:"Indonesia produces", statUnit:"million tonnes of waste / year",
+  statNote:"74% of it is still not properly managed. Sorting at home is the cheapest, highest-impact first step.",
+  statSource:"Source: Ministry of Environment and Forestry, via Waste4Change Impact Report 2025.",
+  yourImpact:"Your impact so far", yourImpactSub:"Stored on your device — no account, no server.",
+  stTotal:"Waste logged", stCo2:"Est. CO₂ avoided", stStreak:"Day logging streak", stScore:"Best sorting-game score",
+  fourBins:"Four bins, four fates", fourBinsSub:"Tap one to see what goes inside.",
+  howTitle:"How to use PILAH",
+  step1:"Check Waste — search your item, see its bin & how to prepare it (rinse, flatten, remove caps).",
+  step2:"Play Pilah — a 10-round game that trains you to sort fast and right.",
+  step3:"Log Waste — weigh and log each category, track your weekly goal.",
+  step4:"Waste Bank — take your recyclables to the nearest collection point.",
+  ctaCheck:"Check your first item →",
+  guideTitle:"Check Waste", guideSub:"Type an item's name — PILAH tells you its bin and how to prepare it.",
+  searchPh:"E.g.: plastic bottle, battery, banana peel…",
+  emptyMsg:"Not found. Try another word, or browse the categories above.",
+  guideNote:"Classification follows Indonesia's general sorting guidance (organic / recyclable / hazardous / residual). Your local rules may differ — follow your local waste bank.",
+  gameTitle:"Play Pilah", gameSub:"10 rounds. Put each item in the right bin before time runs out. Correct +10, streak +5.",
+  gameReady:"Ready to sort?", gameReadySub:"The average person mis-sorts 1 in 3 items. This 2-minute drill fixes that.",
+  gameStartBtn:"Start playing", bestScore:"Best score",
+  gScore:"Score", gRound:"Round", gStreak:"Streak", gWhere:"Which bin does this go in?", gCorrect:"Correct",
+  gReview:"Things to remember", gAgain:"Play again", gLearn:"Learn in Check Waste",
+  endGreat:"Amazing! You're a sorting pro.", endGood:"Great! Almost perfect.", endOk:"Not bad — let's practise again.",
+  correct:"Correct! +", correctStreak:" Streak bonus! +",
+  wrong:"Not quite. ", goesTo:" goes in ",
+  logTitle:"Log Waste", logSub:"Weigh (roughly is fine) and log it. PILAH tracks your weekly progress and estimated CO₂ avoided.",
+  logGoal:"Weekly goal", logGoalNote:"— change the goal below", logGoalSet:"Goal (kg/week):",
+  logAdd:"Add an entry", logWeight:"Weight:", logAddBtn:"Save entry",
+  logTotals:"Totals by category",
+  co2Note:"CO₂ estimates use common factors (recycling ±1.5 kg CO₂e/kg, compost ±0.8, hazardous ±0.3, residual 0). These are rough estimates, not official measurements — shown to motivate, not to claim.",
+  logHistory:"History", logEmpty:"No entries yet. Log your first waste above.", logClear:"Clear all history",
+  logSaved:"Saved!", logConfirm:"Delete all history? This can't be undone.",
+  bankTitle:"Waste Bank", bankSub:"Sorted recyclables have value — take them to a collection point, not the landfill.",
+  w4cDesc:"Indonesia's largest waste collection & recycling service (since 2014, 20,000+ collection points). Send sorted waste via their app/website.",
+  mapsTitle:"Nearest waste bank", mapsDesc:"Find community waste banks near you via Google Maps — thousands are listed there.", mapsLink:"Open Maps: “bank sampah” ↗",
+  myBanks:"My local waste banks", myBanksSub:"Save your regular drop-off points here — stored on your device.",
+  bsNamePh:"Name — e.g.: Bank Sampah Mekar Sari", bsInfoPh:"Address / hours — e.g.: Jl. Merdeka No. 12, Sat 08.00",
+  bsAdd:"Add waste bank", bsEmpty:"None yet. Add your regular waste bank below.", bsNeedName:"Enter the waste bank name first.",
+  prepTitle:"Prepare before drop-off",
+  prep1:"Rinse bottles & containers — smell gets waste rejected.",
+  prep2:"Flatten cardboard & plastic bottles to fit more in.",
+  prep3:"Separate bottle caps and labels — they're different plastics.",
+  prep4:"Keep hazardous waste (batteries, lamps, medicine) in a separate sealed container — never mix it in.",
+  foot1:"PILAH — built for Arbiter Hacks V1 (Theme: Rethinking Waste).",
+  foot2:"No account, no server, no cost. Your data stays only on your device.",
+  navHome:"Home", navGuide:"Check Waste", navGame:"Play", navLog:"Log", navBank:"Waste Bank",
+  all:"All", tipLabel:"What to do", binDesc:{
+    organik:"Food & nature leftovers — becomes compost, not landfill methane.",
+    daur:"Can become new products — rinse & dry before collecting.",
+    b3:"Toxic — never mix with regular trash, take to a drop point.",
+    residu:"Can't be recycled — reduce how much you use."},
+  binName:{organik:"Organic", daur:"Recyclable", b3:"Hazardous (B3)", residu:"Residual"},
+  binShort:{organik:"Organic", daur:"Recyclable", b3:"Hazardous", residu:"Residual"},
+  examples:"Examples:", close:"Close",
+  totalKg:"kg logged", co2Eq:"equal to",
+  trees:"trees / year", weekOf:"this week",
+  noMistakes:"Perfect — nothing wrong! 🎉",
+  confirmClear:"Clear all history?",
+}};
+
+/* ================================================================
+   STATE + STORAGE
+   ================================================================ */
+let lang = localStorage.getItem("pilah-lang") || "id";
+let logs = JSON.parse(localStorage.getItem("pilah-logs") || "[]");
+let banks = JSON.parse(localStorage.getItem("pilah-banks") || "[]");
+let goal = parseFloat(localStorage.getItem("pilah-goal") || "5") || 5;
+let best = parseInt(localStorage.getItem("pilah-best") || "0", 10) || 0;
+let filterBin = "all";
+const $ = s => document.querySelector(s);
+const t = k => I18N[lang][k];
+const binName = b => I18N[lang].binName[b];
+const save = () => {
+  localStorage.setItem("pilah-logs", JSON.stringify(logs));
+  localStorage.setItem("pilah-banks", JSON.stringify(banks));
+  localStorage.setItem("pilah-goal", String(goal));
+  localStorage.setItem("pilah-best", String(best));
+  localStorage.setItem("pilah-lang", lang);
+};
+const esc = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmtKg = n => (Math.round(n*100)/100).toLocaleString(lang==="id"?"id-ID":"en-US");
+
+/* ================================================================
+   NAVIGATION
+   ================================================================ */
+const PAGES = ["home","guide","game","log","bank"];
+const NAV_ICONS = {
+  home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>',
+  guide:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  game:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-4 3.6L2 15a3 3 0 0 0 5.4 1.8L9 14h6l1.6 2.8A3 3 0 0 0 22 15l-.7-6.4a4 4 0 0 0-4-3.6Z"/></svg>',
+  log:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>',
+  bank:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M3 10h18M5 6l7-3 7 3M4 10v11M20 10v11M8 14v3M12 14v3M16 14v3"/></svg>',
+};
+function buildNav(){
+  $("#bottomNav").innerHTML = PAGES.map(p =>
+    `<button data-page="${p}" onclick="go('${p}')" class="${p==='home'?'active':''}">${NAV_ICONS[p]}<span data-i18n="nav${p[0].toUpperCase()+p.slice(1)}">${t("nav"+p[0].toUpperCase()+p.slice(1))}</span></button>`).join("");
+}
+function go(page){
+  PAGES.forEach(p => {
+    $("#page-"+p).classList.toggle("active", p===page);
+    const b = document.querySelector(`nav button[data-page="${p}"]`);
+    if (b) b.classList.toggle("active", p===page);
+  });
+  window.scrollTo({top:0});
+  if (page==="home") renderHome();
+  if (page==="log") renderLog();
+  if (page==="bank") renderBanks();
+}
+
+/* ================================================================
+   I18N APPLY
+   ================================================================ */
+function applyLang(){
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const v = I18N[lang][el.dataset.i18n];
+    if (typeof v === "string") el.innerHTML = v;
+  });
+  document.querySelectorAll("[data-i18n-ph]").forEach(el => {
+    el.placeholder = I18N[lang][el.dataset.i18nPh] || el.placeholder;
+  });
+  $("#langBtn").textContent = lang === "id" ? "EN" : "ID";
+  buildNav(); renderLegend(); renderChips(); renderItems(); renderLogCats();
+  renderHome(); renderLog(); renderBanks(); renderGameUI();
+}
+$("#langBtn").addEventListener("click", () => { lang = lang==="id" ? "en" : "id"; save(); applyLang(); });
+
+/* ================================================================
+   HOME
+   ================================================================ */
+function totals(){
+  const by = {organik:0, daur:0, b3:0, residu:0};
+  logs.forEach(l => by[l.bin] = (by[l.bin]||0) + l.kg);
+  const total = Object.values(by).reduce((a,b)=>a+b,0);
+  const co2 = Object.entries(by).reduce((a,[b,kg]) => a + kg*(CO2[b]||0), 0);
+  return {by, total, co2};
+}
+function streakDays(){
+  const days = new Set(logs.map(l => l.date));
+  let s = 0; const d = new Date();
+  while (true){
+    const key = d.toISOString().slice(0,10);
+    if (days.has(key)){ s++; d.setDate(d.getDate()-1); } else break;
+  }
+  return s;
+}
+function renderHome(){
+  const {total, co2} = totals();
+  $("#stTotal").textContent = fmtKg(total) + " kg";
+  $("#stCo2").textContent = fmtKg(co2) + " kg";
+  $("#stStreak").textContent = streakDays();
+  $("#stScore").textContent = best;
+}
+function renderLegend(){
+  $("#binLegend").innerHTML = Object.keys(BINS).map(b => {
+    const ex = ITEMS.filter(i => i.bin===b).slice(0,3).map(i => lang==="id"?i.id:i.en).join(", ");
+    return `<div class="bin-chip" onclick="filterByBin('${b}')" style="cursor:pointer">
+      <span class="dot" style="background:${BINS[b].color}"></span>
+      <div><b>${binName(b)}</b><span>${I18N[lang].binDesc[b]}<br>${t("examples")} ${esc(ex)}</span></div>
+    </div>`;
+  }).join("");
+}
+function filterByBin(b){ filterBin = b; go("guide"); renderChips(); renderItems(); }
+
+/* ================================================================
+   GUIDE
+   ================================================================ */
+function renderChips(){
+  const chips = ["all", ...Object.keys(BINS)];
+  $("#chips").innerHTML = chips.map(c =>
+    `<button class="chip ${filterBin===c?'active':''}" onclick="setFilter('${c}')">${c==="all"?t("all"):binName(c)}</button>`).join("");
+}
+function setFilter(c){ filterBin = c; renderChips(); renderItems(); }
+function renderItems(){
+  const q = ($("#search").value||"").toLowerCase().trim();
+  const list = ITEMS.filter(i =>
+    (filterBin==="all" || i.bin===filterBin) &&
+    (!q || i.id.toLowerCase().includes(q) || i.en.toLowerCase().includes(q)));
+  $("#itemGrid").innerHTML = list.map(i =>
+    `<button class="item" onclick="openItem('${esc(i.id)}')">
+      <span class="bdot" style="background:${BINS[i.bin].color}"></span>${esc(lang==="id"?i.id:i.en)}
+      <span class="en">${esc(lang==="id"?i.en:i.id)} · ${binName(i.bin)}</span>
+    </button>`).join("");
+  $("#emptyMsg").style.display = list.length ? "none" : "block";
+}
+$("#search").addEventListener("input", renderItems);
+function openItem(name){
+  const it = ITEMS.find(i => i.id===name);
+  if (!it) return;
+  const tip = lang==="id" ? it.tip : it.tipEn;
+  $("#sheetCard").innerHTML = `
+    <h3>${esc(lang==="id"?it.id:it.en)}</h3>
+    <p class="muted">${esc(lang==="id"?it.en:it.id)}</p>
+    <span class="bin-badge" style="background:${BINS[it.bin].color}">
+      <span class="dot"></span>${binName(it.bin)}</span>
+    <div class="tip-box"><b>${t("tipLabel")}</b>${esc(tip)}</div>
+    <p class="muted">${esc(I18N[lang].binDesc[it.bin])}</p>
+    <button class="btn block" style="margin-top:16px" onclick="closeSheet()">${t("close")}</button>`;
+  $("#sheet").classList.add("open");
+}
+function closeSheet(){ $("#sheet").classList.remove("open"); }
+
+/* ================================================================
+   GAME
+   ================================================================ */
+let game = null, timerInt = null;
+function renderGameUI(){
+  $("#bestScore").textContent = best;
+  $("#binBtns").innerHTML = Object.keys(BINS).map(b =>
+    `<button class="bin-btn" style="background:${BINS[b].color}" onclick="answer('${b}')">${binName(b)}<small>${I18N[lang].binDesc[b].split("—")[0].split(".")[0]}</small></button>`).join("");
+}
+function shuffle(a){ for (let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+function startGame(){
+  game = {round:1, score:0, streak:0, correct:0, items:shuffle([...ITEMS]).slice(0,10), mistakes:[], timeLeft:10, locked:false};
+  $("#gameStart").style.display="none"; $("#gameEnd").style.display="none"; $("#gamePlay").style.display="block";
+  showRound();
+}
+function showRound(){
+  const it = game.items[game.round-1];
+  game.timeLeft = 10; game.locked = false;
+  $("#gScore").textContent = game.score;
+  $("#gRound").textContent = game.round + "/10";
+  $("#gStreak").textContent = game.streak;
+  $("#gItemName").textContent = lang==="id" ? it.id : it.en;
+  $("#gItemNameEn").textContent = lang==="id" ? it.en : it.id;
+  $("#feedback").className = "feedback"; $("#feedback").textContent = "";
+  const bar = $("#timerBar"); bar.classList.remove("low"); bar.firstElementChild.style.width = "100%";
+  clearInterval(timerInt);
+  timerInt = setInterval(() => {
+    game.timeLeft -= 0.1;
+    const pct = Math.max(0, game.timeLeft/10*100);
+    bar.firstElementChild.style.width = pct + "%";
+    if (pct < 30) bar.classList.add("low");
+    if (game.timeLeft <= 0){ clearInterval(timerInt); answer(null); }
+  }, 100);
+}
+function answer(bin){
+  if (!game || game.locked) return;
+  game.locked = true; clearInterval(timerInt);
+  const it = game.items[game.round-1];
+  const fb = $("#feedback");
+  if (bin === it.bin){
+    game.correct++; game.streak++;
+    const pts = 10 + (game.streak >= 3 ? 5 : 0);
+    game.score += pts;
+    fb.className = "feedback ok";
+    fb.textContent = t("correct") + pts + (game.streak>=3 ? t("correctStreak") + "5" : "");
+  } else {
+    game.streak = 0;
+    game.mistakes.push(it);
+    fb.className = "feedback no";
+    fb.textContent = t("wrong") + (lang==="id"?it.id:it.en) + t("goesTo") + binName(it.bin) + ".";
+  }
+  $("#gScore").textContent = game.score; $("#gStreak").textContent = game.streak;
+  setTimeout(() => {
+    if (game.round >= 10) endGame();
+    else { game.round++; showRound(); }
+  }, 1400);
+}
+function endGame(){
+  $("#gamePlay").style.display="none"; $("#gameEnd").style.display="block";
+  if (game.score > best){ best = game.score; save(); }
+  $("#endScore").textContent = game.score;
+  $("#endCorrect").textContent = game.correct + "/10";
+  $("#endBest").textContent = best;
+  $("#endTitle").textContent = game.correct>=9 ? t("endGreat") : game.correct>=6 ? t("endGood") : t("endOk");
+  $("#endText").textContent = "";
+  $("#mistakes").innerHTML = game.mistakes.length === 0 ? `<p>${t("noMistakes")}</p>` :
+    game.mistakes.map(m => `<p style="padding:6px 0;border-bottom:1px solid var(--line);font-size:14px">
+      <span class="bdot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${BINS[m.bin].color};margin-right:6px"></span>
+      <b>${esc(lang==="id"?m.id:m.en)}</b> → ${binName(m.bin)}</p>`).join("");
+  renderHome();
+}
+
+/* ================================================================
+   LOG
+   ================================================================ */
+let selBin = "daur", selKg = 0.25;
+function renderLogCats(){
+  $("#logCats").innerHTML = Object.keys(BINS).map(b =>
+    `<button data-bin="${b}" class="${selBin===b?'sel':''}" onclick="pickBin('${b}')">
+      <span class="d" style="background:${BINS[b].color}"></span>${binName(b)}</button>`).join("");
+}
+function pickBin(b){ selBin = b; renderLogCats(); }
+document.querySelectorAll("#kgRow .kg").forEach(btn =>
+  btn.addEventListener("click", () => {
+    selKg = parseFloat(btn.dataset.kg);
+    document.querySelectorAll("#kgRow .kg").forEach(x => x.classList.toggle("sel", x===btn));
+  }));
+$("#goalInput").addEventListener("change", e => {
+  const v = parseFloat(e.target.value);
+  if (v > 0){ goal = v; save(); renderLog(); }
+});
+function addLog(){
+  logs.push({bin:selBin, kg:selKg, date:new Date().toISOString().slice(0,10), ts:Date.now()});
+  save(); renderLog(); renderHome();
+  const btn = document.querySelector("#page-log .btn.block");
+  const old = btn.textContent; btn.textContent = "✓ " + t("logSaved");
+  setTimeout(() => btn.textContent = old, 1200);
+}
+function weekTotal(){
+  const now = new Date(); const start = new Date(now); start.setDate(now.getDate()-6);
+  const key = d => d.toISOString().slice(0,10);
+  return logs.filter(l => l.date >= key(start) && l.date <= key(now))
+             .reduce((a,l)=>a+l.kg,0);
+}
+function renderLog(){
+  $("#goalInput").value = goal;
+  const wt = weekTotal();
+  $("#goalBar").style.width = Math.min(100, wt/goal*100) + "%";
+  $("#goalText").textContent = fmtKg(wt) + " / " + fmtKg(goal) + " kg";
+  const {by, total, co2} = totals();
+  $("#totals").innerHTML = Object.keys(BINS).map(b =>
+    `<p style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:14.5px">
+      <span><span class="d" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${BINS[b].color};margin-right:6px"></span>${binName(b)}</span>
+      <b>${fmtKg(by[b]||0)} kg</b></p>`).join("") +
+    `<p style="display:flex;justify-content:space-between;padding:9px 0;font-size:14.5px">
+      <span>🌍 ${t("stCo2")}</span><b>${fmtKg(co2)} kg CO₂e</b></p>
+    <p class="muted">${t("co2Eq")} ±${fmtKg(co2/21)} ${t("trees")}.</p>`;
+  const hist = [...logs].sort((a,b)=>b.ts-a.ts).slice(0,20);
+  $("#history").innerHTML = hist.map((l,i) =>
+    `<li><span><span class="d" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${BINS[l.bin].color};margin-right:6px"></span>
+      ${binName(l.bin)} · ${fmtKg(l.kg)} kg <span class="muted">(${l.date})</span></span>
+      <button class="del" onclick="delLog(${l.ts})" aria-label="delete">×</button></li>`).join("");
+  $("#historyEmpty").style.display = logs.length ? "none" : "block";
+}
+function delLog(ts){ logs = logs.filter(l => l.ts !== ts); save(); renderLog(); renderHome(); }
+function clearLog(){
+  if (!logs.length) return;
+  if (confirm(t("logConfirm"))){ logs = []; save(); renderLog(); renderHome(); }
+}
+
+/* ================================================================
+   BANK SAMPAH
+   ================================================================ */
+function renderBanks(){
+  $("#myBanks").innerHTML = banks.length ? banks.map((b,i) =>
+    `<p style="display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14.5px">
+      <span><b>${esc(b.name)}</b><br><span class="muted">${esc(b.info||"")}</span></span>
+      <button class="del" onclick="delBank(${i})" aria-label="delete">×</button></p>`).join("")
+    : `<p class="empty">${t("bsEmpty")}</p>`;
+}
+function addBank(){
+  const name = $("#bsName").value.trim(), info = $("#bsInfo").value.trim();
+  if (!name){ alert(t("bsNeedName")); return; }
+  banks.push({name, info}); save(); renderBanks();
+  $("#bsName").value = ""; $("#bsInfo").value = "";
+}
+function delBank(i){ banks.splice(i,1); save(); renderBanks(); }
+
+/* ================================================================
+   INIT
+   ================================================================ */
+applyLang();
+</script>
+</body>
+</html>
+
+...[truncated 14795 chars]

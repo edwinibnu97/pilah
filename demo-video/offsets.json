@@ -1,0 +1,33 @@
+{
+  "s1": {
+    "startMs": 2490,
+    "targetMs": 26000,
+    "actualMs": 26003
+  },
+  "s2": {
+    "startMs": 28493,
+    "targetMs": 29000,
+    "actualMs": 29002
+  },
+  "s3": {
+    "startMs": 57495,
+    "targetMs": 28000,
+    "actualMs": 30620
+  },
+  "s4": {
+    "startMs": 88115,
+    "targetMs": 24000,
+    "actualMs": 24006
+  },
+  "s5": {
+    "startMs": 112122,
+    "targetMs": 17000,
+    "actualMs": 17004
+  },
+  "s6": {
+    "startMs": 129126,
+    "targetMs": 13000,
+    "actualMs": 13004
+  },
+  "totalMs": 143489
+}
