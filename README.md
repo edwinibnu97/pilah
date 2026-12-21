@@ -5,9 +5,9 @@
 
 ![PILAH home screen](screenshots/01-home.png)
 
-**Live demo:** open `index.html` — or host it anywhere static (GitHub Pages, Netlify, Vercel). No build step, no backend, no account, no cost.
+**Live demo:** https://edwinibnu97.github.io/pilah/ — No build step, no backend, no account, no cost.
 
-**Demo video:** _(link added after upload to YouTube)_
+**Demo video:** https://youtu.be/O6QC-YhviBg
 **Devpost:** https://arbiter-hacks-v1.devpost.com/
 
 ---
